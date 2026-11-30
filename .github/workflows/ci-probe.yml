@@ -130,7 +130,7 @@ jobs:
             -o "${buildx_binary}"
           echo "${BUILDX_SHA256}  ${buildx_binary}" | sha256sum --check
           chmod 0755 "${buildx_binary}"
-          test "$("${buildx_binary}" version)" = 'github.com/docker/buildx v0.38.2 3c4cbd3f1e0ae8f546ba4b6b8b14f9c510ac4ccb'
+          test "$("${buildx_binary}" version)" = 'github.com/docker/buildx v0.38.2 3c4cbd35852fc1a476923627a780a7836c28b654'
           export DOCKER_CONFIG="${RUNNER_TEMP}"
           echo "DOCKER_CONFIG=${RUNNER_TEMP}" >> "${GITHUB_ENV}"
           docker buildx create --name kubetee-provider --driver docker-container \
