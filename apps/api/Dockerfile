@@ -95,7 +95,15 @@ RUN test -s dist/src/harness.js && \
     test -s dist/src/controllers/v2/crawl-status.js && \
     printf '%s\n' "$GIT_SHA" > BUILD_SHA
 
-# Remove dev dependencies
+# Unpruned test stage. The HTML-to-Markdown core tests require the Go parser's
+# output and fail if the implementation silently falls back to Turndown.
+FROM build AS test
+COPY --from=go-build /app/sharedLibs/go-html-to-md/libhtml-to-markdown.so ./sharedLibs/go-html-to-md/
+RUN test -s sharedLibs/go-html-to-md/libhtml-to-markdown.so
+ENV USE_GO_MARKDOWN_PARSER=true
+
+# Remove dev dependencies only from the production image inputs.
+FROM build AS production-build
 RUN pnpm prune --prod --ignore-scripts
 
 # Runtime stage
@@ -131,10 +139,10 @@ ARG GIT_SHA=unknown
 ENV FIRECRAWL_BUILD_SHA=$GIT_SHA
 
 # Copy built application
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
-COPY --from=build /app/native/package.json /app/native/index.js /app/native/index.d.ts /app/native/*.node ./native/
-COPY --from=build /app/BUILD_SHA ./BUILD_SHA
+COPY --from=production-build /app/node_modules ./node_modules
+COPY --from=production-build /app/dist ./dist
+COPY --from=production-build /app/native/package.json /app/native/index.js /app/native/index.d.ts /app/native/*.node ./native/
+COPY --from=production-build /app/BUILD_SHA ./BUILD_SHA
 
 # Copy Go shared library
 COPY --from=go-build /app/sharedLibs/go-html-to-md/libhtml-to-markdown.so ./sharedLibs/go-html-to-md/

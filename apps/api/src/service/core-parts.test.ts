@@ -84,7 +84,9 @@ function answerRequire(
           const base = {
             name: spec.name,
             priority: spec.priority,
-            enabled: vi.fn(() => true),
+            enabled: vi.fn(
+              () => !["tavily", "brave", "exa", "serper"].includes(spec.name),
+            ),
             search: vi.fn(async () => ({ web: [] })),
           };
           return spec.supportsUsOnly ? { ...base, supportsUsOnly: true } : base;
@@ -261,6 +263,10 @@ describe("coreParts", () => {
     // Creating the service, inspecting registered providers, and calling
     // describe() must not load the search provider implementations.
     expect(built.searchProviders.all().map(p => p.name)).toEqual([
+      "tavily",
+      "brave",
+      "exa",
+      "serper",
       "searxng",
       "duckduckgo",
     ]);
@@ -380,8 +386,12 @@ describe("coreParts", () => {
         waitFor: { owner: "core", priority: 1 },
       },
       searchProviders: {
+        brave: { owner: "core", priority: 90 },
         duckduckgo: { owner: "core", priority: 0 },
+        exa: { owner: "core", priority: 80 },
         searxng: { owner: "core", priority: 50 },
+        serper: { owner: "core", priority: 70 },
+        tavily: { owner: "core", priority: 100 },
       },
       llmProviders: {
         ollama: "core",
@@ -514,7 +524,7 @@ describe("coreParts", () => {
     expect(loadedSideEffectModules).toEqual([]);
   });
 
-  it("registers extension search providers alongside core SearXNG and DuckDuckGo without loading implementations", () => {
+  it("registers extension search providers alongside all core providers without loading implementations", () => {
     const required = answerRequire();
     const customEnabled = vi.fn(() => true);
     const customSearch = vi.fn(async () => ({ web: [] }));
@@ -541,14 +551,22 @@ describe("coreParts", () => {
     );
 
     expect(built.searchProviders.all().map(p => p.name)).toEqual([
+      "tavily",
+      "brave",
+      "exa",
+      "serper",
       "searxng",
       "duckduckgo",
       "custom-primary",
     ]);
     expect(built.describe().searchProviders).toEqual({
+      brave: { owner: "core", priority: 90 },
       "custom-primary": { owner: "custom-search", priority: 100 },
       duckduckgo: { owner: "core", priority: 0 },
+      exa: { owner: "core", priority: 80 },
       searxng: { owner: "core", priority: 50 },
+      serper: { owner: "core", priority: 70 },
+      tavily: { owner: "core", priority: 100 },
     });
     expect(customEnabled).not.toHaveBeenCalled();
     expect(required).not.toHaveBeenCalledWith(searchProvidersModule);

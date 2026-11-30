@@ -1,4 +1,10 @@
+import { readFileSync } from "node:fs";
 import { config } from "../config";
+import { credentialAtPath, searchAttestedProvider } from "./attested-providers";
+import type {
+  AttestedProviderCredentials,
+  AttestedProviderName,
+} from "./attested-providers";
 import type { SearchV2Response, WebSearchResult } from "../lib/entities";
 import { coreSearchProviderSpecs } from "../service/search-providers";
 import type {
@@ -20,10 +26,48 @@ function filterWebByDomains(
   );
 }
 
+const attestedCredentials: AttestedProviderCredentials =
+  config.SEARCH_SUPPORTED_PROVIDERS.length === 0
+    ? {}
+    : credentialAtPath(
+        config.SEARCH_SUPPORTED_PROVIDERS,
+        config.SEARCH_PROVIDER_KEYS_DIR,
+        path => readFileSync(path, "utf8"),
+      );
+const attestedProviderState: Parameters<
+  typeof searchAttestedProvider
+>[2]["state"] = {};
+type AttestedProviderImplementation = Pick<
+  SearchProvider,
+  "enabled" | "search"
+>;
+function attestedProviderImplementation(
+  name: AttestedProviderName,
+): AttestedProviderImplementation {
+  return {
+    enabled: () => config.SEARCH_SUPPORTED_PROVIDERS.includes(name),
+    search: query =>
+      searchAttestedProvider(name, query, {
+        credential: attestedCredentials[name] ?? "",
+        state: attestedProviderState,
+      }),
+  };
+}
+const attestedProviderImplementations: Record<
+  AttestedProviderName,
+  AttestedProviderImplementation
+> = {
+  tavily: attestedProviderImplementation("tavily"),
+  brave: attestedProviderImplementation("brave"),
+  exa: attestedProviderImplementation("exa"),
+  serper: attestedProviderImplementation("serper"),
+};
+
 const providerImplementations: Record<
   SearchProviderName,
   Pick<SearchProvider, "enabled" | "search">
 > = {
+  ...attestedProviderImplementations,
   searxng: {
     enabled: () => Boolean(config.SEARXNG_ENDPOINT),
     async search(query) {
