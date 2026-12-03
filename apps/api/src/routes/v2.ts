@@ -1,6 +1,7 @@
 import express from "express";
 import multer from "multer";
 import { ZodError, z } from "zod";
+import { parseSearchBodyWithSaaSCompat } from "../lib/search-compat";
 import { RateLimiterMode } from "../types";
 import expressWs from "express-ws";
 import { searchController } from "../controllers/v2/search";
@@ -136,9 +137,9 @@ v2Router.post(
           clientModel: _clientModel,
           ...rest
         } = parsed.data;
-        return service.schemas.search.parse(rest);
+        return parseSearchBodyWithSaaSCompat(service.schemas.search, rest);
       }
-      return service.schemas.search.parse(rawBody);
+      return parseSearchBodyWithSaaSCompat(service.schemas.search, rawBody);
     },
     onParseError: (error, _req, res) => {
       if (error instanceof ZodError) {
