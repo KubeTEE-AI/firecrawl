@@ -1,4 +1,4 @@
-import { ZodError } from "zod";
+import { ZodError, z } from "zod";
 
 /**
  * firecrawl-mcp-server (the MCP gateway's client) builds /v2/search bodies
@@ -18,12 +18,16 @@ import { ZodError } from "zod";
  * when nothing compat-related is involved, and the post-strip parse surfaces
  * remaining genuine failures).
  */
-const SAAS_ONLY_SEARCH_KEYS = [
+const SAAS_ONLY_SEARCH_KEYS = new Set([
   "highlights",
   "toolDetail",
   "domainTools",
   "enterprise",
-] as const;
+]);
+
+// Schema-derived boundary for untrusted request bodies (same shape the route
+// uses for its raw body), so the cleanup below needs no type assertions.
+const requestRecordSchema = z.record(z.string(), z.unknown());
 
 export function parseSearchBodyWithSaaSCompat<T>(
   schema: { parse: (body: unknown) => T },
@@ -32,23 +36,15 @@ export function parseSearchBodyWithSaaSCompat<T>(
   try {
     return schema.parse(rawBody);
   } catch (error) {
-    if (
-      !(error instanceof ZodError) ||
-      typeof rawBody !== "object" ||
-      rawBody === null
-    ) {
+    if (!(error instanceof ZodError)) {
       throw error;
     }
 
     const discard = new Set<string>();
     for (const issue of error.issues) {
       if (issue.code === "unrecognized_keys") {
-        const keys = (issue as { keys?: unknown[] }).keys ?? [];
-        for (const key of keys) {
-          if (
-            typeof key === "string" &&
-            (SAAS_ONLY_SEARCH_KEYS as readonly string[]).includes(key)
-          ) {
+        for (const key of issue.keys) {
+          if (typeof key === "string" && SAAS_ONLY_SEARCH_KEYS.has(key)) {
             discard.add(key);
           } else {
             // An unrecognized key outside the known SaaS-only set is a real
@@ -71,9 +67,12 @@ export function parseSearchBodyWithSaaSCompat<T>(
       throw error;
     }
 
-    const cleaned: Record<string, unknown> = {
-      ...(rawBody as Record<string, unknown>),
-    };
+    const record = requestRecordSchema.safeParse(rawBody);
+    if (!record.success) {
+      throw error;
+    }
+
+    const cleaned = { ...record.data };
     for (const key of discard) {
       delete cleaned[key];
     }

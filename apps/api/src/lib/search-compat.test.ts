@@ -9,7 +9,10 @@ const schema = z.strictObject({
   limit: z.number().optional(),
   safe: z.boolean().optional(),
   sources: z
-    .union([z.array(z.enum(["web", "images", "news"])), z.array(z.object({}).passthrough())])
+    .union([
+      z.array(z.enum(["web", "images", "news"])),
+      z.array(z.object({}).passthrough()),
+    ])
     .optional(),
   categories: z
     .union([z.array(z.enum(["pdf"])), z.array(z.object({ name: z.string() }))])
@@ -69,7 +72,7 @@ describe("parseSearchBodyWithSaaSCompat", () => {
 
   it("rethrows non-Zod failures untouched", () => {
     const boom = {
-      parse(): unknown {
+      parse(): never {
         throw new Error("boom");
       },
     };
