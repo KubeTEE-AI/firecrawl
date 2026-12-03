@@ -359,27 +359,23 @@ describeIf(TEST_PRODUCTION || HAS_SEARCH || HAS_PROXY)("Search tests", () => {
         toolDetail: "summary",
         domainTools: true,
         enterprise: false,
-      } as unknown as Parameters<typeof search>[0],
+      },
       identity,
     );
     expect(res).toBeTruthy();
   }, 60_000);
 
-  it.concurrent(
-    "ignores MCP search-result categories the self-hosted schema cannot express",
-    async () => {
-      const res = await search(
-        {
-          query: "firecrawl",
-          limit: 2,
-          categories: ["news"],
-        } as unknown as Parameters<typeof search>[0],
-        identity,
-      );
-      expect(res).toBeTruthy();
-    },
-    60_000,
-  );
+  it.concurrent("ignores MCP search-result categories the self-hosted schema cannot express", async () => {
+    const res = await search(
+      {
+        query: "firecrawl",
+        limit: 2,
+        categories: ["news"],
+      },
+      identity,
+    );
+    expect(res).toBeTruthy();
+  }, 60_000);
 
   // SEARXNG-specific pagination tests
   concurrentIf(!!config.SEARXNG_ENDPOINT)(
