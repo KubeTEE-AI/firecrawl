@@ -1,0 +1,267 @@
+name: Build KubeTEE attested-provider Firecrawl image
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Immutable KubeTEE release version, e.g. v2.11.890-kubetee.1
+        required: true
+        type: string
+      published_digest:
+        description: Must be empty. This branch does not perform verification-only runs.
+        required: false
+        default: ""
+        type: string
+      source_commit:
+        description: Must be empty. The build source is the dispatch commit only.
+        required: false
+        default: ""
+        type: string
+
+# Only one build for this nonconcurrent GitHub-hosted builder name at a time.
+concurrency:
+  group: firecrawl-kubetee-ghcr-release
+  cancel-in-progress: false
+
+env:
+  BASE_TAG: v2.11.890
+  RELEASE_VERSION: v2.11.890-kubetee.1
+  GHCR_IMAGE: ghcr.io/kubetee-ai/firecrawl
+  SOURCE_REPO: https://github.com/KubeTEE-AI/firecrawl.git
+  UPSTREAM_REPO: https://github.com/firecrawl/firecrawl.git
+  # setup-buildx-action v3.12.0 -> setup.docker.buildx = 0.38.2
+  BUILDX_VERSION: 0.38.2
+  BUILDX_SHA256: 7992ec09413b80ff57ba4e081f56fc833d7bac1d5e71143c6c809e7e6065f6d6
+  # setup-buildx-action v3.12.0 image moby/buildkit:buildx-stable-1 at 2026-11-12.
+  BUILDKIT_IMAGE: moby/buildkit:buildx-stable-1@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+      attestations: write
+      id-token: write
+    outputs:
+      source_commit: ${{ steps.build.outputs.source_commit }}
+      base_commit: ${{ steps.build.outputs.base_commit }}
+      image: ${{ steps.publish.outputs.image }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - name: Verify immutable release identity and fetch exact source
+        id: build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+          PUBLISHED_DIGEST_INPUT: ${{ inputs.published_digest }}
+          SOURCE_COMMIT_INPUT: ${{ inputs.source_commit }}
+        run: |
+          set -euo pipefail
+          IFS=/ read -r owner repo <<< "${GITHUB_REPOSITORY}"
+          test "${owner}/${repo}" = "KubeTEE-AI/firecrawl"
+          test "${GITHUB_REF}" = "refs/heads/kubetee-release-2-11-890-1"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          [[ "${VERSION_INPUT}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-kubetee\.[1-9][0-9]*$ ]]
+          [[ "${VERSION_INPUT}" == "${BASE_TAG}-kubetee."* ]]
+          test "${VERSION_INPUT}" = "${RELEASE_VERSION}"
+          test "${BASE_TAG}" = v2.11.890
+          test -z "${PUBLISHED_DIGEST_INPUT}"
+          test -z "${SOURCE_COMMIT_INPUT}"
+          if gh api --silent "repos/${owner}/${repo}/git/ref/tags/${RELEASE_VERSION}" >"${RUNNER_TEMP}/tag-response" 2>"${RUNNER_TEMP}/tag-error"; then
+            echo "Refusing to reuse immutable release tag." >&2
+            exit 1
+          fi
+          if ! grep -Eq '^gh: .*HTTP 404\)$' "${RUNNER_TEMP}/tag-error"; then
+            echo "Could not verify immutable tag absence; not treating an API error as absence." >&2
+            cat "${RUNNER_TEMP}/tag-error" >&2
+            exit 1
+          fi
+          if ! gh api --paginate "orgs/${owner}/packages/container/${repo}/versions" \
+            --jq '.[].metadata.container.tags[]?' > "${RUNNER_TEMP}/image-tags" 2> "${RUNNER_TEMP}/image-tag-error"; then
+            echo "Could not verify package tags before the immutable build." >&2
+            cat "${RUNNER_TEMP}/image-tag-error" >&2
+            exit 1
+          fi
+          if grep -Fxq -- "${RELEASE_VERSION}" "${RUNNER_TEMP}/image-tags"; then
+            echo "Refusing to reuse an existing GHCR image tag." >&2
+            exit 1
+          fi
+          git clone --no-checkout --filter=blob:none "${SOURCE_REPO}" src
+          cd src
+          base_commit=$(git ls-remote "${UPSTREAM_REPO}" "refs/tags/${BASE_TAG}^{}" | awk '{print $1}')
+          test "${#base_commit}" = 40
+          git checkout --detach "${GITHUB_SHA}"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          workflow_path=${GITHUB_WORKFLOW_REF#*KubeTEE-AI/firecrawl/}
+          workflow_path=${workflow_path%%@*}
+          test "${workflow_path}" = .github/workflows/ci-probe.yml
+          test "$(git rev-parse "HEAD:${workflow_path}")" = "$(git hash-object "${workflow_path}")"
+          test "$(grep -c '^ *id: publish$' "${workflow_path}")" = 1
+          test "$(grep -c 'steps\.publish\.outputs\.image' "${workflow_path}")" = 3
+          test "$(grep -c 'steps\.publish\.outputs\.digest' "${workflow_path}")" = 2
+          ! grep -Eq 'steps\.build\.outputs\.(image|digest)' "${workflow_path}"
+          test "$(grep -c '^ *id-token: write$' "${workflow_path}")" = 1
+          test "$(grep -c '^ *id: sign-and-verify$' "${workflow_path}")" = 1
+          test "$(grep -c '^ *cosign sign --yes' "${workflow_path}")" = 1
+          test "$(grep -c '^ *cosign verify ' "${workflow_path}")" = 1
+          test "$(grep -c '^ *uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad' "${workflow_path}")" = 1
+          test "$(grep -c '^ *cosign-release: v3.1.6$' "${workflow_path}")" = 1
+          git merge-base --is-ancestor "${base_commit}" HEAD
+          git log -1 --oneline "${base_commit}"
+          git log -1 --oneline HEAD
+          {
+            echo "source_commit=$(git rev-parse HEAD)"
+            echo "base_commit=${base_commit}"
+          } >> "${GITHUB_OUTPUT}"
+          command -v bash git curl jq docker
+          docker info
+
+      - name: Configure the native pinned Docker container builder
+        id: buildx
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v bash git curl jq docker sha256sum
+          mkdir -p "${RUNNER_TEMP}/cli-plugins"
+          buildx_binary="${RUNNER_TEMP}/cli-plugins/docker-buildx"
+          curl -fL --proto '=https' --tlsv1.3 --retry 5 --retry-all-errors \
+            "https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-amd64" \
+            -o "${buildx_binary}"
+          echo "${BUILDX_SHA256}  ${buildx_binary}" | sha256sum --check
+          chmod 0755 "${buildx_binary}"
+          test "$("${buildx_binary}" version)" = 'github.com/docker/buildx v0.38.2 3c4cbd35852fc1a476923627a780a7836c28b654'
+          export DOCKER_CONFIG="${RUNNER_TEMP}"
+          echo "DOCKER_CONFIG=${RUNNER_TEMP}" >> "${GITHUB_ENV}"
+          docker buildx create --name kubetee-provider --driver docker-container \
+            --driver-opt "image=${BUILDKIT_IMAGE}" --buildkitd-flags="--allow-insecure-entitlement security.insecure" --use
+          docker pull --platform linux/amd64 docker/dockerfile:1
+          printf 'authenticated_config=%s\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
+          docker buildx inspect kubetee-provider --bootstrap
+
+      - name: Install the pinned Sigstore signer
+        uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad # v4.0.0
+        with:
+          cosign-release: v3.1.6
+
+      - name: Test the exact source and native build without external action dependencies
+        env:
+          USE_GO_MARKDOWN_PARSER: "true" # Matches test-api-core.yml; Go emits '-', not '*'.
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src
+          docker buildx build --load --target test --platform linux/amd64 \
+            --build-arg "GIT_SHA=${GITHUB_SHA}" \
+            --build-arg "install_env=production" \
+            --build-arg "compile_env=production" \
+            --tag kubetee-firecrawl-source-test:latest \
+            -f apps/api/Dockerfile apps/api
+          # This focused suite expects Go's list marker, so the Turndown
+          # fallback cannot silently satisfy the native-parser check.
+          docker run --rm --platform linux/amd64 -w /app \
+            kubetee-firecrawl-source-test:latest pnpm exec vitest run \
+            --config vitest.core.config.ts src/lib/__tests__/html-to-markdown.test.ts
+          docker run --rm --platform linux/amd64 -w /app \
+            kubetee-firecrawl-source-test:latest pnpm test:core
+          docker run --rm --platform linux/amd64 -w /app \
+            kubetee-firecrawl-source-test:latest pnpm run lint
+          docker run --rm --platform linux/amd64 -w /app \
+            kubetee-firecrawl-source-test:latest pnpm run format:check
+
+      - name: Build and publish the immutable image with provenance
+        id: publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx build --progress=plain \
+            --builder kubetee-provider --platform linux/amd64 --provenance=mode=max \
+            --no-cache --pull --push --label "org.opencontainers.image.source=${SOURCE_REPO}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${RELEASE_VERSION}" \
+            --build-arg "GIT_SHA=${GITHUB_SHA}" \
+            --build-arg "install_env=production" \
+            --build-arg "compile_env=production" \
+            --tag "${GHCR_IMAGE}:${RELEASE_VERSION}" \
+            --metadata-file "${RUNNER_TEMP}/firecrawl-image-metadata.json" \
+            -f apps/api/Dockerfile apps/api | tee build.log
+          digest=$(jq -er '."containerimage.digest"' "${RUNNER_TEMP}/firecrawl-image-metadata.json")
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="${GHCR_IMAGE}:${RELEASE_VERSION}@${digest}"
+          docker buildx imagetools inspect "${GHCR_IMAGE}:${RELEASE_VERSION}" --format '{{json .Manifest}}' | jq '{schemaVersion,digest,size}'
+          docker buildx imagetools inspect "${GHCR_IMAGE}:${RELEASE_VERSION}" --format '{{json .Provenance}}' | \
+            jq -e '(.["linux/amd64"] // .).SLSA.buildDefinition as $b |
+              $b.externalParameters.request.root.request.args["vcs:revision"] == "'"${GITHUB_SHA}"'" and
+              $b.externalParameters.request.root.request.args["build-arg:GIT_SHA"] == "'"${GITHUB_SHA}"'" and
+              $b.externalParameters.request.root.request.args["vcs:source"] == "'"${SOURCE_REPO}"'" and
+              $b.buildType == "https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md"' >/dev/null
+          {
+            echo "digest=${digest}"
+            echo "image=${image}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "## Firecrawl release" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- Source: ${SOURCE_REPO}/commit/$(git rev-parse HEAD)" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- Upstream base: ${UPSTREAM_REPO}/commit/${{ steps.build.outputs.base_commit }}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- Image: ${image}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Sign and verify the immutable image with Sigstore
+        id: sign-and-verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="${{ steps.publish.outputs.image }}"
+          cosign sign --yes --bundle "${RUNNER_TEMP}/firecrawl-cosign-bundle.json" "${image}"
+          cosign verify \
+            --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-github-workflow-ref "${GITHUB_REF}" \
+            --certificate-github-workflow-sha "${GITHUB_SHA}" \
+            --certificate-github-workflow-trigger "${GITHUB_EVENT_NAME}" \
+            "${image}" | tee "${RUNNER_TEMP}/firecrawl-signature-verification.json"
+          test -s "${RUNNER_TEMP}/firecrawl-cosign-bundle.json"
+          test -s "${RUNNER_TEMP}/firecrawl-signature-verification.json"
+
+      - name: Record immutable Git tag and release evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          owner=${GITHUB_REPOSITORY%/*}; repo=${GITHUB_REPOSITORY#*/}
+          digest=$(docker buildx imagetools inspect "${GHCR_IMAGE}:${RELEASE_VERSION}" --format '{{json .Manifest}}' | jq -r .digest)
+          test "${digest}" = '${{ steps.publish.outputs.digest }}'
+          gh api "repos/${owner}/${repo}/git/refs" \
+            -f ref="refs/tags/${RELEASE_VERSION}" \
+            -f sha="${{ github.sha }}"
+          release_notes=$(cat <<RELEASE
+          Upstream base: ${{ env.BASE_TAG }} (${{ steps.build.outputs.base_commit }}).
+          Exact source: ${{ steps.build.outputs.source_commit }}.
+          Provenance build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}.
+          Immutable image: ${{ steps.publish.outputs.image }}.
+          Cosign signature verified against the exact source commit and workflow.
+
+          No provider credentials enter the image or runtime environment. Provider keys
+          arrive only inside an attested Kata TDX guest through CDH at /secrets/providers.
+          RELEASE
+          )
+          gh release create "${RELEASE_VERSION}" \
+            --repo "${owner}/${repo}" --target "${{ github.sha }}" \
+            --title "Firecrawl ${RELEASE_VERSION} — attested provider search" \
+            --generate-notes \
+            --notes "${release_notes}"
+          gh release upload "${RELEASE_VERSION}" --repo "${owner}/${repo}" \
+            "${RUNNER_TEMP}/firecrawl-cosign-bundle.json" \
+            "${RUNNER_TEMP}/firecrawl-signature-verification.json"
+
+      - name: Clean release-checkout credentials and registry session
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io || true
+          docker buildx rm kubetee-provider || true
+          docker image rm kubetee-firecrawl-source-test:latest || true
+          test ! -f src/.git/config || ! grep -q 'http.*extraheader' src/.git/config

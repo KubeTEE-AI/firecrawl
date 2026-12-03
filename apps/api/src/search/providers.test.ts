@@ -24,22 +24,32 @@ import { coreSearchProviders } from "./providers";
 const logger = createLogger({ silent: true });
 
 const originalSearxngEndpoint = config.SEARXNG_ENDPOINT;
+const originalAttestedProviders = config.SEARCH_SUPPORTED_PROVIDERS;
+const originalProviderKeysDirectory = config.SEARCH_PROVIDER_KEYS_DIR;
 
 beforeEach(() => {
   vi.clearAllMocks();
   config.SEARXNG_ENDPOINT = undefined;
+  config.SEARCH_SUPPORTED_PROVIDERS = [];
+  config.SEARCH_PROVIDER_KEYS_DIR = "";
 });
 
 afterEach(() => {
   config.SEARXNG_ENDPOINT = originalSearxngEndpoint;
+  config.SEARCH_SUPPORTED_PROVIDERS = originalAttestedProviders;
+  config.SEARCH_PROVIDER_KEYS_DIR = originalProviderKeysDirectory;
 });
 
 const byName = (name: string) =>
   coreSearchProviders.find(provider => provider.name === name)!;
 
 describe("coreSearchProviders", () => {
-  it("registers only SearXNG and DuckDuckGo matching coreSearchProviderSpecs", () => {
+  it("registers attested and built-in providers matching coreSearchProviderSpecs", () => {
     expect(coreSearchProviders.map(provider => provider.name)).toEqual([
+      "tavily",
+      "brave",
+      "exa",
+      "serper",
       "searxng",
       "duckduckgo",
     ]);
@@ -67,6 +77,14 @@ describe("coreSearchProviders", () => {
 
     expect(byName("searxng").enabled()).toBe(true);
     expect(byName("duckduckgo").enabled()).toBe(true);
+
+    expect(byName("tavily").enabled()).toBe(false);
+    expect(byName("brave").enabled()).toBe(false);
+    expect(byName("exa").enabled()).toBe(false);
+    expect(byName("serper").enabled()).toBe(false);
+    config.SEARCH_SUPPORTED_PROVIDERS = ["tavily"];
+    expect(byName("tavily").enabled()).toBe(true);
+    expect(byName("brave").enabled()).toBe(false);
   });
 
   it("returns null from searxng when results are empty or filtered out by domains", async () => {

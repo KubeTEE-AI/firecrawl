@@ -1,6 +1,10 @@
 import "dotenv/config";
 import { z } from "zod";
 import { emptyStringAsUndefined } from "./config-helpers";
+import {
+  attestedProviderNames,
+  validateAttestedProviderConfig,
+} from "./search/attested-providers";
 
 export { emptyStringAsUndefined };
 
@@ -19,6 +23,7 @@ const coercedNumberWithFallback = (fallback: number) =>
   z.coerce.number().default(fallback).catch(fallback);
 
 /* Schema */
+const attestedProviderSchema = z.enum(attestedProviderNames);
 const configSchema = z.object({
   // Application
   ENV: z.string().optional(),
@@ -97,6 +102,17 @@ const configSchema = z.object({
   SEARXNG_ENDPOINT: z.string().optional(),
   SEARXNG_ENGINES: z.string().optional(),
   SEARXNG_CATEGORIES: z.string().optional(),
+  SEARCH_SUPPORTED_PROVIDERS: z.preprocess(
+    value =>
+      typeof value === "string"
+        ? value
+            .split(",")
+            .map(name => name.trim().toLowerCase())
+            .filter(Boolean)
+        : value,
+    z.array(attestedProviderSchema).default([]),
+  ),
+  SEARCH_PROVIDER_KEYS_DIR: z.string().default(""),
 
   // Worker Configuration
   WORKER_PORT: z.coerce.number().default(3005),
@@ -196,4 +212,22 @@ if (process.env.OPENAI_BASE_URL?.trim() === "") {
   delete process.env.OPENAI_BASE_URL;
 }
 
-export const config = configSchema.parse(process.env);
+export const config = configSchema
+  .superRefine((value, context) => {
+    try {
+      validateAttestedProviderConfig(
+        value.SEARCH_SUPPORTED_PROVIDERS,
+        value.SEARCH_PROVIDER_KEYS_DIR,
+      );
+    } catch (error) {
+      context.addIssue({
+        code: "custom",
+        path: ["SEARCH_SUPPORTED_PROVIDERS"],
+        message:
+          error instanceof Error
+            ? error.message
+            : "Invalid attested provider configuration",
+      });
+    }
+  })
+  .parse(process.env);
