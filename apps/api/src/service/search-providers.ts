@@ -19,6 +19,10 @@ export type TeamPlanClass = "free" | "self_serve" | "contract";
  * built on this one can add its own by declaration merging.
  */
 export interface SearchProviders {
+  tavily: true;
+  brave: true;
+  exa: true;
+  serper: true;
   searxng: true;
   duckduckgo: true;
 }
@@ -36,6 +40,10 @@ const builtInSearchProviders: Record<
   SearchProviderName,
   { readonly priority: number; readonly supportsUsOnly?: boolean }
 > = {
+  tavily: { priority: 100 },
+  brave: { priority: 90 },
+  exa: { priority: 80 },
+  serper: { priority: 70 },
   searxng: { priority: 50 },
   duckduckgo: { priority: 0 },
 };
