@@ -24,7 +24,7 @@ concurrency:
 
 env:
   BASE_TAG: v2.11.890
-  RELEASE_VERSION: v2.11.890-kubetee.1
+  RELEASE_VERSION: v2.11.890-kubetee.2
   GHCR_IMAGE: ghcr.io/kubetee-ai/firecrawl
   SOURCE_REPO: https://github.com/KubeTEE-AI/firecrawl.git
   UPSTREAM_REPO: https://github.com/firecrawl/firecrawl.git
