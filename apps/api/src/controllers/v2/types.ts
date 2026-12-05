@@ -1169,6 +1169,8 @@ export type MapResponse =
       id: string;
       links?: Array<MapDocument>;
       warning?: string;
+      /** Credits charged for the call; set only when billing is metered. */
+      creditsUsed?: number;
     };
 
 export type CrawlStatusParams = {

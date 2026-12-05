@@ -8,11 +8,22 @@
  * code a process runs is still its role's own module.
  */
 import { coreParts, createService, defaultModules, run } from "./service";
+import type { DefaultModules } from "./service";
+import { kubeteeMeteredModules } from "./service/kubetee-metering";
+
+/**
+ * The module slots of every process role. KubeTEE fork: billing reports
+ * Firecrawl credits (`creditsUsed`) for the gateway to price, and the job
+ * store keeps per-request credit totals for crawl and batch-scrape status.
+ */
+export function serviceModules(): DefaultModules {
+  return kubeteeMeteredModules(defaultModules());
+}
 
 /** Builds the service and starts one of its process roles in this process. */
 export function startRole(role: string): Promise<void> {
   return run(
-    createService({ modules: defaultModules() }, coreParts()),
+    createService({ modules: serviceModules() }, coreParts()),
     role,
     __filename,
   );

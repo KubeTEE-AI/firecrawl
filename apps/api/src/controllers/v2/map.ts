@@ -209,6 +209,7 @@ export async function mapController(
     id: result.job_id,
     links: result.mapResults,
     ...(warning && { warning }),
+    ...(creditsToBill !== undefined && { creditsUsed: creditsToBill }),
   });
 
   return res.status(200).json(response);

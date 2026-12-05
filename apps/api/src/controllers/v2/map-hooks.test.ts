@@ -248,6 +248,33 @@ describe("map lifecycle hooks", () => {
     expect(report).toHaveBeenCalledTimes(1);
   });
 
+  it("reports the charged map credits as top-level creditsUsed when metered", async () => {
+    mocks.billingCharge.mockResolvedValueOnce(1);
+    installHooks();
+
+    const { status, body } = await postMap({
+      url: "https://example.com",
+      sitemap: "skip",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.creditsUsed).toBe(1);
+  });
+
+  it("omits creditsUsed from the map response when billing is unmetered", async () => {
+    installHooks();
+
+    const { status, body } = await postMap({
+      url: "https://example.com",
+      sitemap: "skip",
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect("creditsUsed" in body).toBe(false);
+  });
+
   it("propagates map.collect errors and preserves identical output when unregistered", async () => {
     mocks.crawler.tryGetSitemap.mockImplementation(
       async (cb: (urls: Array<string>) => void) => {
