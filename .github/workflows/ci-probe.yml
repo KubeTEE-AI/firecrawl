@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Immutable KubeTEE release version, e.g. v2.11.890-kubetee.1
+        description: Immutable KubeTEE release version, e.g. v2.11.900-kubetee.1
         required: true
         type: string
       published_digest:
@@ -23,8 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BASE_TAG: v2.11.890
-  RELEASE_VERSION: v2.11.890-kubetee.2
+  BASE_TAG: v2.11.900
+  RELEASE_VERSION: v2.11.900-kubetee.1
   GHCR_IMAGE: ghcr.io/kubetee-ai/firecrawl
   SOURCE_REPO: https://github.com/KubeTEE-AI/firecrawl.git
   UPSTREAM_REPO: https://github.com/firecrawl/firecrawl.git
@@ -60,12 +60,12 @@ jobs:
           set -euo pipefail
           IFS=/ read -r owner repo <<< "${GITHUB_REPOSITORY}"
           test "${owner}/${repo}" = "KubeTEE-AI/firecrawl"
-          test "${GITHUB_REF}" = "refs/heads/kubetee-release-2-11-890-2"
+          test "${GITHUB_REF}" = "refs/heads/kubetee-release-2-11-900-1"
           test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
           [[ "${VERSION_INPUT}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-kubetee\.[1-9][0-9]*$ ]]
           [[ "${VERSION_INPUT}" == "${BASE_TAG}-kubetee."* ]]
           test "${VERSION_INPUT}" = "${RELEASE_VERSION}"
-          test "${BASE_TAG}" = v2.11.890
+          test "${BASE_TAG}" = v2.11.900
           test -z "${PUBLISHED_DIGEST_INPUT}"
           test -z "${SOURCE_COMMIT_INPUT}"
           if gh api --silent "repos/${owner}/${repo}/git/ref/tags/${RELEASE_VERSION}" >"${RUNNER_TEMP}/tag-response" 2>"${RUNNER_TEMP}/tag-error"; then
