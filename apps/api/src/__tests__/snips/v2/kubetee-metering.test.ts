@@ -70,6 +70,28 @@ describeIf(TEST_SELF_HOST)("KubeTEE credit metering (self-hosted)", () => {
   );
 
   concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+    "scrape runs with zero data retention and no surcharge when the caller opts out",
+    async () => {
+      const response = await scrapeRaw(
+        {
+          url: TEST_SUITE_WEBSITE,
+          formats: ["markdown", "summary"],
+          zeroDataRetention: false,
+        },
+        identity,
+      );
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.data.warning).toContain(
+        "not supported with zero data retention",
+      );
+      expect(response.body.data.metadata.creditsUsed).toBe(1);
+    },
+    scrapeTimeout,
+  );
+
+  concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
     "map reports creditsUsed of 1 per call",
     async () => {
       const response = await map({ url: TEST_SUITE_WEBSITE }, identity);

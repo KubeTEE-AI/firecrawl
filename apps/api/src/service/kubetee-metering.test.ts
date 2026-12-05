@@ -287,10 +287,10 @@ describe("priceChargeEvent: scrape", () => {
     ).toBe(1);
   });
 
-  it("adds 1 credit for zero data retention and stacks it with JSON (1 + 4 + 1)", () => {
+  it("prices zero data retention scrapes at the base rate, since every KubeTEE request is ZDR", () => {
     expect(
       priceChargeEvent(scrapeEvent({ ctx: ctx({ zeroDataRetention: true }) })),
-    ).toBe(2);
+    ).toBe(priceChargeEvent(scrapeEvent()));
     expect(
       priceChargeEvent(
         scrapeEvent({
@@ -299,7 +299,7 @@ describe("priceChargeEvent: scrape", () => {
           document: doc({ json: { ok: true } }),
         }),
       ),
-    ).toBe(6);
+    ).toBe(5);
   });
 
   it("bills auto-escalated stealth proxy scrapes at the base rate", () => {
@@ -530,6 +530,43 @@ describe("service wiring", () => {
         urls: 2,
       }),
     ).resolves.toBe(1);
+  });
+
+  it("main.ts forces zero data retention on every request, even when the caller opts out", async () => {
+    const { policy } = serviceModules();
+    for (const kind of ["scrape", "search", "map", "crawl"] as const) {
+      const admitted = await policy.admit({
+        kind,
+        caller: { teamId: TEAM_ID },
+        // @ts-expect-error: one partial body serves every request kind here
+        body: {
+          url: "https://example.com",
+          query: "q",
+          zeroDataRetention: false,
+        },
+      });
+      expect(admitted.ok).toBe(true);
+      if (admitted.ok) {
+        expect(admitted.ctx.zeroDataRetention).toBe(true);
+      }
+    }
+  });
+
+  it("main.ts forces zero data retention on system and auxiliary-route contexts", async () => {
+    const { policy } = serviceModules();
+    expect(policy.system("robots-txt").zeroDataRetention).toBe(true);
+    expect(
+      policy.system("sitemap", { teamId: TEAM_ID, zeroDataRetention: false })
+        .zeroDataRetention,
+    ).toBe(true);
+    const resolved = await policy.context?.({
+      route: "crawl-status",
+      caller: { teamId: TEAM_ID },
+    });
+    expect(resolved?.ok).toBe(true);
+    if (resolved?.ok) {
+      expect(resolved.ctx.zeroDataRetention).toBe(true);
+    }
   });
 });
 

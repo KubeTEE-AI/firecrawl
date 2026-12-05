@@ -10,14 +10,18 @@
 import { coreParts, createService, defaultModules, run } from "./service";
 import type { DefaultModules } from "./service";
 import { kubeteeMeteredModules } from "./service/kubetee-metering";
+import { kubeteeZeroDataRetentionModules } from "./service/kubetee-zdr";
 
 /**
  * The module slots of every process role. KubeTEE fork: billing reports
- * Firecrawl credits (`creditsUsed`) for the gateway to price, and the job
- * store keeps per-request credit totals for crawl and batch-scrape status.
+ * Firecrawl credits (`creditsUsed`) for the gateway to price, the job store
+ * keeps per-request credit totals for crawl and batch-scrape status, and every
+ * request runs with zero data retention.
  */
 export function serviceModules(): DefaultModules {
-  return kubeteeMeteredModules(defaultModules());
+  return kubeteeZeroDataRetentionModules(
+    kubeteeMeteredModules(defaultModules()),
+  );
 }
 
 /** Builds the service and starts one of its process roles in this process. */

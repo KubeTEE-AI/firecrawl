@@ -24,7 +24,7 @@
  * | JSON format (LLM extraction)       | +4 per page                             |
  * | `question` / `query` format        | +4 per page                             |
  * | Prompt injection check             | +4 per page; 5 if the scrape then fails |
- * | Zero data retention                | +1 per page (not with lockdown)         |
+ * | Zero data retention                | +0: every KubeTEE request is ZDR        |
  * | Lockdown cache hit / miss          | +4 per page / 1                         |
  * | Enhanced (stealth) proxy           | +0                                      |
  * | Search                             | 2 per 10 results, rounded up            |
@@ -57,7 +57,6 @@ const PDF_PAGE_CREDITS = 1;
 const LLM_FORMAT_CREDITS = 4;
 const PROMPT_INJECTION_CHECK_CREDITS = 4;
 const PROMPT_INJECTION_FAILED_CREDITS = 5;
-const ZERO_DATA_RETENTION_CREDITS = 1;
 const LOCKDOWN_HIT_CREDITS = 4;
 const LOCKDOWN_MISS_CREDITS = 1;
 const SEARCH_CREDITS_PER_BLOCK = 2;
@@ -150,13 +149,6 @@ function scrapeDocumentCredits(
   }
   if (event.options.checkPromptInjection && promptInjectionVerdict(event)) {
     credits += PROMPT_INJECTION_CHECK_CREDITS;
-  }
-  if (
-    !lockdown &&
-    (event.ctx.zeroDataRetention ||
-      event.state.internalOptions?.zeroDataRetention === true)
-  ) {
-    credits += ZERO_DATA_RETENTION_CREDITS;
   }
   const pages = wholeCount(document.metadata.numPages ?? 0);
   if (parsesPdf(event.options.parsers) && pages > 1) {
