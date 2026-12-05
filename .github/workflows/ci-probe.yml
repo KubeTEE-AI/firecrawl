@@ -24,8 +24,10 @@ concurrency:
 
 env:
   BASE_TAG: v2.11.900
-  RELEASE_VERSION: v2.11.900-kubetee.1
+  RELEASE_VERSION: v2.11.900-kubetee.2
   GHCR_IMAGE: ghcr.io/kubetee-ai/firecrawl
+  # The Playwright service ships from the same commit, in the same package.
+  PLAYWRIGHT_SUFFIX: -playwright-service
   SOURCE_REPO: https://github.com/KubeTEE-AI/firecrawl.git
   UPSTREAM_REPO: https://github.com/firecrawl/firecrawl.git
   # setup-buildx-action v3.12.0 -> setup.docker.buildx = 0.38.2
@@ -47,6 +49,7 @@ jobs:
       base_commit: ${{ steps.build.outputs.base_commit }}
       image: ${{ steps.publish.outputs.image }}
       digest: ${{ steps.publish.outputs.digest }}
+      playwright_image: ${{ steps.publish-playwright.outputs.image }}
     steps:
       - name: Verify immutable release identity and fetch exact source
         id: build
@@ -60,7 +63,7 @@ jobs:
           set -euo pipefail
           IFS=/ read -r owner repo <<< "${GITHUB_REPOSITORY}"
           test "${owner}/${repo}" = "KubeTEE-AI/firecrawl"
-          test "${GITHUB_REF}" = "refs/heads/kubetee-release-2-11-900-1"
+          test "${GITHUB_REF}" = "refs/heads/kubetee-release-2-11-900-2"
           test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
           [[ "${VERSION_INPUT}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-kubetee\.[1-9][0-9]*$ ]]
           [[ "${VERSION_INPUT}" == "${BASE_TAG}-kubetee."* ]]
@@ -83,7 +86,7 @@ jobs:
             cat "${RUNNER_TEMP}/image-tag-error" >&2
             exit 1
           fi
-          if grep -Fxq -- "${RELEASE_VERSION}" "${RUNNER_TEMP}/image-tags"; then
+          if grep -Fxq -e "${RELEASE_VERSION}" -e "${RELEASE_VERSION}${PLAYWRIGHT_SUFFIX}" "${RUNNER_TEMP}/image-tags"; then
             echo "Refusing to reuse an existing GHCR image tag." >&2
             exit 1
           fi
@@ -98,6 +101,8 @@ jobs:
           test "${workflow_path}" = .github/workflows/ci-probe.yml
           test "$(git rev-parse "HEAD:${workflow_path}")" = "$(git hash-object "${workflow_path}")"
           test "$(grep -c '^ *id: publish$' "${workflow_path}")" = 1
+          test "$(grep -c '^ *id: publish-playwright$' "${workflow_path}")" = 1
+          test "$(grep -c 'steps\.publish-playwright\.outputs\.image' "${workflow_path}")" = 3
           test "$(grep -c 'steps\.publish\.outputs\.image' "${workflow_path}")" = 3
           test "$(grep -c 'steps\.publish\.outputs\.digest' "${workflow_path}")" = 2
           ! grep -Eq 'steps\.build\.outputs\.(image|digest)' "${workflow_path}"
@@ -168,6 +173,12 @@ jobs:
             kubetee-firecrawl-source-test:latest pnpm run lint
           docker run --rm --platform linux/amd64 -w /app \
             kubetee-firecrawl-source-test:latest pnpm run format:check
+          docker buildx build --load --platform linux/amd64 \
+            --tag kubetee-playwright-source-test:latest \
+            -f apps/playwright-service-ts/Dockerfile apps/playwright-service-ts
+          # node directly: corepack would try to fetch pnpm with no network.
+          docker run --rm --platform linux/amd64 --network none --entrypoint node \
+            kubetee-playwright-source-test:latest --import tsx --test --test-force-exit 'helpers/*.spec.ts'
 
       - name: Build and publish the immutable image with provenance
         id: publish
@@ -207,22 +218,51 @@ jobs:
           echo "- Image: ${image}" >> "${GITHUB_STEP_SUMMARY}"
           echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Sign and verify the immutable image with Sigstore
+      - name: Build and publish the Playwright service image with provenance
+        id: publish-playwright
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src
+          tag="${GHCR_IMAGE}:${RELEASE_VERSION}${PLAYWRIGHT_SUFFIX}"
+          docker buildx build --progress=plain \
+            --builder kubetee-provider --platform linux/amd64 --provenance=mode=max \
+            --no-cache --pull --push --label "org.opencontainers.image.source=${SOURCE_REPO}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${RELEASE_VERSION}${PLAYWRIGHT_SUFFIX}" \
+            --tag "${tag}" \
+            --metadata-file "${RUNNER_TEMP}/playwright-image-metadata.json" \
+            -f apps/playwright-service-ts/Dockerfile apps/playwright-service-ts | tee playwright-build.log
+          digest=$(jq -er '."containerimage.digest"' "${RUNNER_TEMP}/playwright-image-metadata.json")
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "${tag}" --format '{{json .Provenance}}' | \
+            jq -e '(.["linux/amd64"] // .).SLSA.buildDefinition as $b |
+              $b.externalParameters.request.root.request.args["vcs:revision"] == "'"${GITHUB_SHA}"'" and
+              $b.externalParameters.request.root.request.args["vcs:source"] == "'"${SOURCE_REPO}"'"' >/dev/null
+          {
+            echo "digest=${digest}"
+            echo "image=${tag}@${digest}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "- Playwright service image: ${tag}@${digest}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Sign and verify the immutable images with Sigstore
         id: sign-and-verify
         shell: bash
         run: |
           set -euo pipefail
-          image="${{ steps.publish.outputs.image }}"
-          cosign sign --yes --bundle "${RUNNER_TEMP}/firecrawl-cosign-bundle.json" "${image}"
-          cosign verify \
-            --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            --certificate-github-workflow-ref "${GITHUB_REF}" \
-            --certificate-github-workflow-sha "${GITHUB_SHA}" \
-            --certificate-github-workflow-trigger "${GITHUB_EVENT_NAME}" \
-            "${image}" | tee "${RUNNER_TEMP}/firecrawl-signature-verification.json"
-          test -s "${RUNNER_TEMP}/firecrawl-cosign-bundle.json"
-          test -s "${RUNNER_TEMP}/firecrawl-signature-verification.json"
+          for pair in "firecrawl=${{ steps.publish.outputs.image }}" "playwright=${{ steps.publish-playwright.outputs.image }}"; do
+            name=${pair%%=*}; image=${pair#*=}
+            cosign sign --yes --bundle "${RUNNER_TEMP}/${name}-cosign-bundle.json" "${image}"
+            cosign verify \
+              --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              --certificate-github-workflow-ref "${GITHUB_REF}" \
+              --certificate-github-workflow-sha "${GITHUB_SHA}" \
+              --certificate-github-workflow-trigger "${GITHUB_EVENT_NAME}" \
+              "${image}" | tee "${RUNNER_TEMP}/${name}-signature-verification.json"
+            test -s "${RUNNER_TEMP}/${name}-cosign-bundle.json"
+            test -s "${RUNNER_TEMP}/${name}-signature-verification.json"
+          done
 
       - name: Record immutable Git tag and release evidence
         shell: bash
@@ -241,6 +281,7 @@ jobs:
           Exact source: ${{ steps.build.outputs.source_commit }}.
           Provenance build run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}.
           Immutable image: ${{ steps.publish.outputs.image }}.
+          Playwright service image: ${{ steps.publish-playwright.outputs.image }}.
           Cosign signature verified against the exact source commit and workflow.
 
           No provider credentials enter the image or runtime environment. Provider keys
@@ -254,7 +295,9 @@ jobs:
             --notes "${release_notes}"
           gh release upload "${RELEASE_VERSION}" --repo "${owner}/${repo}" \
             "${RUNNER_TEMP}/firecrawl-cosign-bundle.json" \
-            "${RUNNER_TEMP}/firecrawl-signature-verification.json"
+            "${RUNNER_TEMP}/firecrawl-signature-verification.json" \
+            "${RUNNER_TEMP}/playwright-cosign-bundle.json" \
+            "${RUNNER_TEMP}/playwright-signature-verification.json"
 
       - name: Clean release-checkout credentials and registry session
         if: always()
@@ -264,4 +307,5 @@ jobs:
           docker logout ghcr.io || true
           docker buildx rm kubetee-provider || true
           docker image rm kubetee-firecrawl-source-test:latest || true
+          docker image rm kubetee-playwright-source-test:latest || true
           test ! -f src/.git/config || ! grep -q 'http.*extraheader' src/.git/config
