@@ -1,3 +1,4 @@
+import http from 'node:http';
 import express, { Request, Response } from 'express';
 import {
   chromium,
@@ -12,6 +13,7 @@ import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
+import { listen } from './helpers/listen';
 
 dotenv.config();
 
@@ -542,9 +544,8 @@ app.post('/scrape', async (req: Request, res: Response) => {
 const start = async () => {
   ssrfProxyPort = await startSSRFProxy();
   await initializeBrowser();
-  app.listen(port, () => {
-    console.log(`Server is running on port ${port}`);
-  });
+  await listen(http.createServer(app), process.env);
+  console.log(`Server is running on port ${port}`);
 };
 start().catch((error) => {
   console.error('Failed to start server:', error);
