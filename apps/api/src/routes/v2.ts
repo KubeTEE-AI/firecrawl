@@ -1,6 +1,10 @@
 import express from "express";
 import multer from "multer";
 import { ZodError, z } from "zod";
+import {
+  parseCrawlBodyWithSaaSCompat,
+  parseScrapeBodyWithSaaSCompat,
+} from "../lib/scrape-compat";
 import { parseSearchBodyWithSaaSCompat } from "../lib/search-compat";
 import { RateLimiterMode } from "../types";
 import expressWs from "express-ws";
@@ -199,6 +203,8 @@ v2Router.post(
   openRequest("scrape", {
     units: 1,
     authorizeState: { mcpCredits: true },
+    parse: rawBody =>
+      parseScrapeBodyWithSaaSCompat(service.schemas.scrape, rawBody),
   }),
   wrap(scrapeController),
 );
@@ -238,6 +244,8 @@ v2Router.post(
   restrictedOptionsCountryCheck,
   openRequest("crawl", {
     authorizeState: { mcpCredits: true },
+    parse: rawBody =>
+      parseCrawlBodyWithSaaSCompat(service.schemas.crawl, rawBody),
   }),
   idempotencyMiddleware,
   wrap(crawlController),

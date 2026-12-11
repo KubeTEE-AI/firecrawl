@@ -1,4 +1,5 @@
 import { ZodError, z } from "zod";
+import { discardIgnoredNestedScrapeOptions } from "./scrape-compat";
 
 /**
  * firecrawl-mcp-server (the MCP gateway's client) builds /v2/search bodies
@@ -10,6 +11,9 @@ import { ZodError, z } from "zod";
  * - `categories` — search-result categories on the MCP side (e.g. ["news"]),
  *   while the self-hosted schema's `categories` is a PDF-content filter
  *   (["pdf"] or pdfCategoryOptions), so the values never validate.
+ *
+ * Its `scrapeOptions` may also carry the SaaS-only scrape options that
+ * lib/scrape-compat.ts accepts and ignores (`maxAge`, `storeInCache`).
  *
  * When a body fails validation on EXACTLY those inputs, discard them and
  * re-parse, so MCP callers work against self-hosted while every other
@@ -40,12 +44,17 @@ export function parseSearchBodyWithSaaSCompat<T>(
       throw error;
     }
 
-    const discard = new Set<string>();
+    const record = requestRecordSchema.safeParse(rawBody);
+    if (!record.success || error.issues.length === 0) {
+      throw error;
+    }
+
+    const cleaned = { ...record.data };
     for (const issue of error.issues) {
-      if (issue.code === "unrecognized_keys") {
+      if (issue.code === "unrecognized_keys" && issue.path.length === 0) {
         for (const key of issue.keys) {
           if (typeof key === "string" && SAAS_ONLY_SEARCH_KEYS.has(key)) {
-            discard.add(key);
+            delete cleaned[key];
           } else {
             // An unrecognized key outside the known SaaS-only set is a real
             // client error (typo, unsupported field): keep it strict.
@@ -57,25 +66,12 @@ export function parseSearchBodyWithSaaSCompat<T>(
         issue.path?.length === 1 &&
         issue.path[0] === "categories"
       ) {
-        discard.add("categories");
-      } else {
+        delete cleaned.categories;
+      } else if (!discardIgnoredNestedScrapeOptions(issue, cleaned)) {
         throw error;
       }
     }
 
-    if (discard.size === 0) {
-      throw error;
-    }
-
-    const record = requestRecordSchema.safeParse(rawBody);
-    if (!record.success) {
-      throw error;
-    }
-
-    const cleaned = { ...record.data };
-    for (const key of discard) {
-      delete cleaned[key];
-    }
     return schema.parse(cleaned);
   }
 }
