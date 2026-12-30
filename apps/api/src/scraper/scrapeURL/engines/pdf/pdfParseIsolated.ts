@@ -31,7 +31,13 @@ export function runPdfParseIsolated(
       eval: true,
       workerData: { modulePath: PDF_PARSE_PATH, bytes, max: options.max },
       resourceLimits: { maxOldGenerationSizeMb: MAX_HEAP_MB },
+      stdout: true,
+      stderr: true,
     });
+    // pdf.js prints its warnings. The result comes as a message, so read the
+    // output and drop it.
+    worker.stdout.resume();
+    worker.stderr.resume();
     let settled = false;
     const finish = (fn: () => void) => {
       if (settled) {
