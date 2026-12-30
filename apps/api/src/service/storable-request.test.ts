@@ -12,7 +12,8 @@ const accept = vi.fn((_req: express.Request, res: express.Response) => {
 });
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "10mb" }));
+app.post("/scrape", authenticate("scrape"), openRequest("scrape"), accept);
 app.post("/crawl", authenticate("crawl"), openRequest("crawl"), accept);
 app.post(
   "/batch",
@@ -20,6 +21,12 @@ app.post(
   openRequest("batchScrape"),
   accept,
 );
+
+/** A JSON schema of `levels` levels, as text. */
+const deepSchema = (levels: number) =>
+  '{"type":"object","properties":{"a":'.repeat(levels / 2) +
+  '{"type":"string"}' +
+  "}}".repeat(levels / 2);
 
 const service = testService(
   {},
@@ -29,10 +36,16 @@ const service = testService(
     buildRequestSchemas: buildV2RequestSchemas,
   },
 );
-const send = (path: string, body: JsonObject) =>
-  withService(service, () => request(app).post(path).send(body));
+const send = (path: string, body: JsonObject | string) =>
+  withService(service, () => request(app).post(path).type("json").send(body));
+const refusal = {
+  success: false,
+  code: "BAD_REQUEST",
+  error:
+    "The request holds a null character or an incomplete character, or it has too many levels.",
+};
 
-describe("crawl and batch scrape requests that the queue cannot store", () => {
+describe("requests that the queue cannot store", () => {
   it.each<[string, string, JsonObject]>([
     ["address of a crawl", "/crawl", { url: `${url}\u0000` }],
     [
@@ -57,13 +70,37 @@ describe("crawl and batch scrape requests that the queue cannot store", () => {
     accept.mockClear();
     const response = await send(path, body);
     expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      code: "BAD_REQUEST",
-      error: "The request holds a null character or an incomplete character.",
-    });
+    expect(response.body).toEqual(refusal);
     expect(accept).not.toHaveBeenCalled();
   });
+
+  it.each<[string, Array<number>, (options: string) => string]>([
+    [
+      "/crawl",
+      [600, 1500, 2500, 5000, 50_000],
+      options => `{"url":"${url}","scrapeOptions":{${options}}}`,
+    ],
+    [
+      "/batch",
+      [600, 1500, 2500, 5000, 50_000],
+      options => `{"urls":["${url}"],${options}}`,
+    ],
+    ["/scrape", [5000, 50_000], options => `{"url":"${url}",${options}}`],
+  ])(
+    "are refused on %s: a schema with %j levels",
+    async (path, sizes, toBody) => {
+      for (const levels of sizes) {
+        accept.mockClear();
+        const response = await send(
+          path,
+          toBody(`"formats":[{"type":"json","schema":${deepSchema(levels)}}]`),
+        );
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual(refusal);
+        expect(accept).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it.each<[string, JsonObject]>([
     [
@@ -74,4 +111,21 @@ describe("crawl and batch scrape requests that the queue cannot store", () => {
   ])("do not include ordinary text on %s", async (path, body) => {
     expect((await send(path, body)).status).toBe(200);
   });
+
+  it.each(["toJSON", "constructor", "hasOwnProperty"])(
+    "do not include a field with the name %s",
+    { timeout: 5000 },
+    async name => {
+      const headers = { [name]: "v", "x-text": "a".repeat(50_000) };
+      const webhook = { url, metadata: { [name]: "v" }, headers };
+      for (const [path, body] of [
+        ["/crawl", { url, scrapeOptions: { headers }, webhook }],
+        ["/batch", { urls: [url], headers, webhook }],
+      ] as const) {
+        accept.mockClear();
+        expect((await send(path, body)).status).toBe(200);
+        expect(accept.mock.lastCall?.[0].body).toMatchObject(body);
+      }
+    },
+  );
 });

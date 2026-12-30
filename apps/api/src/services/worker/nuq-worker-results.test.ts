@@ -187,6 +187,47 @@ describe("results of the NuQ worker", () => {
     expect(jobFail).not.toHaveBeenCalled();
   });
 
+  it(
+    "stores a page with metadata of the name toJSON",
+    { timeout: 10_000 },
+    async () => {
+      const document = page({ markdown: "Hello page" });
+      document.metadata.description = "a".repeat(200_000);
+      Object.assign(document.metadata, {
+        toJSON: "v",
+        jsonLd: [{ toJSON: "v" }],
+      });
+      mocks.processJobInternal.mockResolvedValue(document);
+
+      await runJobs();
+
+      expect(jobFinish.mock.calls.map(call => call[2])).toEqual([document]);
+      expect(jobFail).not.toHaveBeenCalled();
+    },
+  );
+
+  it("marks a page of 5,000 levels failed, and goes on", async () => {
+    const deep = page({ markdown: "page-marker" });
+    deep.json = JSON.parse(`${"[".repeat(5000)}${"]".repeat(5000)}`);
+    mocks.processJobInternal.mockResolvedValueOnce(deep);
+    mocks.processJobInternal.mockResolvedValue(page({ markdown: "Next" }));
+
+    await runJobs(2);
+
+    expect(jobFail).toHaveBeenCalledExactlyOnceWith(
+      "job-1",
+      "lock-1",
+      NOT_STORED,
+      expect.anything(),
+    );
+    expect(jobFinish.mock.calls.map(call => call[2])).toEqual([
+      page({ markdown: "Next" }),
+    ]);
+    expect(inspect(mocks.log.mock.calls, { depth: null })).not.toContain(
+      "page-marker",
+    );
+  });
+
   it("stores no result for a job that has none", async () => {
     mocks.processJobInternal.mockResolvedValue(null);
     await runJobs();

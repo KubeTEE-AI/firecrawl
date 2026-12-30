@@ -11,8 +11,10 @@ export function toStorableText(text: string): string {
   return text.replaceAll("\u0000", "").replaceAll(/\p{Surrogate}/gu, "\uFFFD");
 }
 
-/** What `JSON.stringify` writes for the value, with every string and key storable. */
-export function toStorableJson(value: unknown): JsonValue | undefined {
+/** The levels that a stored value may have. */
+const MAX_LEVELS = 500;
+
+function storable(value: unknown, level: number): JsonValue | undefined {
   if (typeof value === "string") {
     return toStorableText(value);
   }
@@ -26,21 +28,37 @@ export function toStorableJson(value: unknown): JsonValue | undefined {
   if (typeof value !== "object") {
     return undefined;
   }
-  if (Array.isArray(value)) {
-    return value.map(toStorableJson);
+  if (level === MAX_LEVELS) {
+    throw new RangeError(`The value has more than ${MAX_LEVELS} levels`);
   }
-  if ("toJSON" in value) {
-    return toStorableJson(parseJsonString(JSON.stringify(value)));
+  if (Array.isArray(value)) {
+    return value.map(item => storable(item, level + 1));
+  }
+  // Parsed JSON holds no function, so this happens once for a value.
+  if ("toJSON" in value && typeof value.toJSON === "function") {
+    return storable(parseJsonString(JSON.stringify(value)), level);
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       toStorableText(key),
-      toStorableJson(item),
+      storable(item, level + 1),
     ]),
   );
 }
 
+/**
+ * What `JSON.stringify` writes for the value, with every string and key
+ * storable. Throws a RangeError for a value with too many levels.
+ */
+export function toStorableJson(value: unknown): JsonValue | undefined {
+  return storable(value, 0);
+}
+
 /** Whether PostgreSQL can store the value as JSON as it is. */
 export function isStorableJson(value: unknown): boolean {
-  return JSON.stringify(toStorableJson(value)) === JSON.stringify(value);
+  try {
+    return JSON.stringify(toStorableJson(value)) === JSON.stringify(value);
+  } catch {
+    return false;
+  }
 }

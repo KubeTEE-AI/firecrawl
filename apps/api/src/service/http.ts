@@ -272,6 +272,16 @@ function unavailableLlmFeature(
   return undefined;
 }
 
+const UNSTORABLE_REQUEST: Refusal = {
+  status: 400,
+  body: {
+    success: false,
+    code: "BAD_REQUEST",
+    error:
+      "The request holds a null character or an incomplete character, or it has too many levels.",
+  },
+};
+
 /**
  * Express middleware shared by core API request routes: validates the request
  * body against `service.schemas`, admits it through `service.modules.policy`,
@@ -305,6 +315,11 @@ export function openRequest<K extends RequestKind>(
           options?.onParseError?.(error, req, res) === true ||
           res.headersSent
         ) {
+          return;
+        }
+        // Reading a body goes one call deeper with each of its levels.
+        if (error instanceof RangeError) {
+          rejectRequest(req, res, kind, UNSTORABLE_REQUEST);
           return;
         }
         throw error;
@@ -354,15 +369,7 @@ export function openRequest<K extends RequestKind>(
         (kind === "crawl" || kind === "batchScrape") &&
         !isStorableJson(admittedBody)
       ) {
-        rejectRequest(req, res, kind, {
-          status: 400,
-          body: {
-            success: false,
-            code: "BAD_REQUEST",
-            error:
-              "The request holds a null character or an incomplete character.",
-          },
-        });
+        rejectRequest(req, res, kind, UNSTORABLE_REQUEST);
         return;
       }
 

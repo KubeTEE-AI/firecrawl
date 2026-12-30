@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { parseJsonString } from "./json-types";
 import {
   isStorableJson,
   toStorableJson,
@@ -7,6 +8,8 @@ import {
 
 const high = "\uD83C";
 const low = "\uDF89";
+const nested = (levels: number) =>
+  parseJsonString(`${'{"a":['.repeat(levels / 2)}1${"]}".repeat(levels / 2)}`);
 
 describe("toStorableText", () => {
   it.each([
@@ -57,6 +60,49 @@ describe("toStorableJson", () => {
   it.each([null, undefined, 0, false, ""])("keeps %j", value => {
     expect(toStorableJson(value)).toBe(value);
     expect(isStorableJson(value)).toBe(true);
+  });
+
+  it.each(["toJSON", "__proto__", "constructor", "hasOwnProperty"])(
+    "takes %s as a key of the data",
+    { timeout: 5000 },
+    key => {
+      const text = "a".repeat(200_000);
+      for (const json of [
+        `{"${key}":"v"}`,
+        `{"page":{"${key}":{"${key}":null}}}`,
+        `[1,{"${key}":["v"]}]`,
+        `{"${key}":"v","text":"${text}"}`,
+      ]) {
+        const value: unknown = JSON.parse(json);
+        expect(JSON.stringify(toStorableJson(value)) === json).toBe(true);
+        expect(isStorableJson(value)).toBe(true);
+      }
+      expect(
+        JSON.stringify(toStorableJson(JSON.parse(`{"${key}":"a\\u0000"}`))),
+      ).toBe(`{"${key}":"a"}`);
+    },
+  );
+
+  it("asks each object for its JSON once", () => {
+    const inner = {
+      toJSON: vi.fn(() => ({ toJSON: "data", text: "a\u0000" })),
+    };
+    const outer = { toJSON: vi.fn(() => ({ inner, toJSON: "data" })) };
+    expect(JSON.stringify(toStorableJson({ list: [outer] }))).toBe(
+      '{"list":[{"inner":{"toJSON":"data","text":"a"},"toJSON":"data"}]}',
+    );
+    expect(inner.toJSON).toHaveBeenCalledOnce();
+    expect(outer.toJSON).toHaveBeenCalledOnce();
+  });
+
+  it("takes 500 levels and no more", () => {
+    expect(toStorableJson(nested(500))).toEqual(nested(500));
+    for (const levels of [502, 5000, 100_000]) {
+      expect(() => toStorableJson(nested(levels))).toThrow(
+        "The value has more than 500 levels",
+      );
+      expect(isStorableJson(nested(levels))).toBe(false);
+    }
   });
 });
 
