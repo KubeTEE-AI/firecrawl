@@ -1,7 +1,18 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import express from "express";
 import type { Request, Response } from "express";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { Document } from "../controllers/v2/types";
 import { CostTracking } from "../lib/cost-tracking";
 import { serviceConfig } from "../main";
@@ -54,6 +65,7 @@ const requestBodies = {
 const installed = serviceWithoutModel();
 const app = express();
 app.use(express.json());
+const server = createServer(app);
 
 /**
  * Admits a request, runs the job of its page, and answers with the result.
@@ -142,7 +154,7 @@ route("batchScrape", body => ({
 
 const send = (kind: Kind, options: Options, url = pageUrl) =>
   withService(installed, () =>
-    request(app).post(`/${kind}`).send(requestBodies[kind](options, url)),
+    request(server).post(`/${kind}`).send(requestBodies[kind](options, url)),
   );
 
 const query = { type: "query", prompt: "What is this page about?" };
@@ -161,6 +173,17 @@ const pageKinds: Array<Kind> = ["scrape", "crawl", "batchScrape"];
 const kinds: Array<Kind> = [...pageKinds, "parse"];
 
 describe("features that need a model on a server without a model", () => {
+  // Requests go to 127.0.0.1. A server on all addresses may get a port that
+  // another program already has on 127.0.0.1.
+  beforeAll(async () => {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+  });
+
+  afterAll(() => {
+    server.close();
+  });
+
   beforeEach(() => {
     scrapePage.mockImplementation(async meta => ({
       url: meta.url,
@@ -312,7 +335,7 @@ describe("features that need a model on a server without a model", () => {
     await withService(metered, async () => {
       for (const kind of kinds) {
         const body = requestBodies[kind]({ formats: ["summary"] }, pageUrl);
-        const response = await request(app).post(`/${kind}`).send(body);
+        const response = await request(server).post(`/${kind}`).send(body);
         expect(response.status).toBe(400);
       }
     });
