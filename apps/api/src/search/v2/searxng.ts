@@ -114,7 +114,13 @@ export async function searxng_search(
         }
       : {};
   } catch (error: unknown) {
-    logger.error(`There was an error searching for content`, { error });
+    const { response, code } = axios.isAxiosError(error)
+      ? error
+      : { response: undefined, code: undefined };
+    logger.error(`There was an error searching for content`, {
+      status: response?.status,
+      code,
+    });
     return {};
   }
 }
