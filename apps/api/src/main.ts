@@ -9,6 +9,7 @@
  */
 import { coreParts, createService, defaultModules, run } from "./service";
 import type { ServiceConfig } from "./service";
+import { kubeteeClientFieldsExtension } from "./service/kubetee-client-fields";
 import {
   kubeteeMeteredModules,
   kubeteeMeteringExtension,
@@ -17,15 +18,15 @@ import { kubeteeZeroDataRetentionModules } from "./service/kubetee-zdr";
 
 /**
  * What the service of every process role is made of. KubeTEE fork: responses
- * report the credits a call is worth (`creditsUsed`), and every request runs
- * with zero data retention.
+ * report the credits a call is worth (`creditsUsed`), every request runs with
+ * zero data retention, and some fields of hosted clients are ignored.
  */
 export function serviceConfig() {
   return {
     modules: kubeteeZeroDataRetentionModules(
       kubeteeMeteredModules(defaultModules()),
     ),
-    extensions: [kubeteeMeteringExtension],
+    extensions: [kubeteeMeteringExtension, kubeteeClientFieldsExtension],
   } satisfies ServiceConfig;
 }
 
