@@ -8,14 +8,26 @@
  * code a process runs is still its role's own module.
  */
 import { coreParts, createService, defaultModules, run } from "./service";
+import type { ServiceConfig } from "./service";
+import {
+  kubeteeMeteredModules,
+  kubeteeMeteringExtension,
+} from "./service/kubetee-metering";
+
+/**
+ * What the service of every process role is made of. KubeTEE fork: responses
+ * report the credits a call is worth (`creditsUsed`).
+ */
+export function serviceConfig() {
+  return {
+    modules: kubeteeMeteredModules(defaultModules()),
+    extensions: [kubeteeMeteringExtension],
+  } satisfies ServiceConfig;
+}
 
 /** Builds the service and starts one of its process roles in this process. */
 export function startRole(role: string): Promise<void> {
-  return run(
-    createService({ modules: defaultModules() }, coreParts()),
-    role,
-    __filename,
-  );
+  return run(createService(serviceConfig(), coreParts()), role, __filename);
 }
 
 if (require.main === module) {
