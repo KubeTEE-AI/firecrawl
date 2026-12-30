@@ -12,6 +12,7 @@ import UserAgent from 'user-agents';
 import { getError } from './helpers/get_error';
 import { Server } from 'proxy-chain';
 import { isInternalHost, ssrfPrepareRequest } from './helpers/ssrf';
+import { listenOptions } from './helpers/listen';
 
 dotenv.config();
 
@@ -554,7 +555,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
 const start = async () => {
   ssrfProxyPort = await startSSRFProxy();
   await initializeBrowser();
-  app.listen(port, () => {
+  app.listen(listenOptions(process.env), () => {
     console.log(`Server is running on port ${port}`);
   });
 };
