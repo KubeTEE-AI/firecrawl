@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -44,10 +46,10 @@ function makePdf(content: string): Buffer {
 }
 
 /** Parses `pdf` in a new process and returns the result and all it printed. */
-async function parseInOwnProcess(pdf: Buffer) {
+async function parseInOwnProcess(pdf: Buffer, nodeArgs: Array<string> = []) {
   const child = spawn(
     process.execPath,
-    ["--import", "tsx", "--eval", RUNNER],
+    [...nodeArgs, "--import", "tsx", "--eval", RUNNER],
     // NODE_OPTIONS belongs to the test runner, not to this process.
     {
       env: { ...process.env, NODE_OPTIONS: "" },
@@ -77,5 +79,26 @@ describe("runPdfParseIsolated", () => {
     expect(withStrayWord.output).toBe("");
     expect(parsedSchema.parse(plain.result).text.trim()).toBe("Hello page");
     expect(withStrayWord.result).toEqual(plain.result);
+  });
+
+  it("keeps the worker's error output out of the output of the process", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "pdf-worker-"));
+    try {
+      // Node loads this in the worker too, before the worker's own code.
+      const preload = path.join(dir, "preload.cjs");
+      await writeFile(
+        preload,
+        `if (!require("node:worker_threads").isMainThread) console.error("strayword");`,
+      );
+      const { output, result } = await parseInOwnProcess(
+        makePdf("BT /F1 12 Tf 72 720 Td (Hello page) Tj ET"),
+        ["--require", preload],
+      );
+
+      expect(output).toBe("");
+      expect(parsedSchema.parse(result).text.trim()).toBe("Hello page");
+    } finally {
+      await rm(dir, { recursive: true });
+    }
   });
 });
