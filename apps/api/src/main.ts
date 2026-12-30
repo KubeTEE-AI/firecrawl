@@ -13,14 +13,18 @@ import {
   kubeteeMeteredModules,
   kubeteeMeteringExtension,
 } from "./service/kubetee-metering";
+import { kubeteeZeroDataRetentionModules } from "./service/kubetee-zdr";
 
 /**
  * What the service of every process role is made of. KubeTEE fork: responses
- * report the credits a call is worth (`creditsUsed`).
+ * report the credits a call is worth (`creditsUsed`), and every request runs
+ * with zero data retention.
  */
 export function serviceConfig() {
   return {
-    modules: kubeteeMeteredModules(defaultModules()),
+    modules: kubeteeZeroDataRetentionModules(
+      kubeteeMeteredModules(defaultModules()),
+    ),
     extensions: [kubeteeMeteringExtension],
   } satisfies ServiceConfig;
 }
