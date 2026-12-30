@@ -8,6 +8,7 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { v7 as uuidv7 } from "uuid";
 import type { Document } from "../controllers/v2/types";
 import { z } from "zod";
+import { isStorableJson } from "../lib/storable-json";
 import { UNSUPPORTED_SITE_MESSAGE } from "../lib/strings";
 import type {
   Refusal,
@@ -346,6 +347,23 @@ export function openRequest<K extends RequestKind>(
       }
       if (admission.droppedUrls && admission.droppedUrls.length > 0) {
         req.requestDroppedUrls = admission.droppedUrls;
+      }
+
+      // The queue keeps these two kinds of request as JSON.
+      if (
+        (kind === "crawl" || kind === "batchScrape") &&
+        !isStorableJson(admittedBody)
+      ) {
+        rejectRequest(req, res, kind, {
+          status: 400,
+          body: {
+            success: false,
+            code: "BAD_REQUEST",
+            error:
+              "The request holds a null character or an incomplete character.",
+          },
+        });
+        return;
       }
 
       const scrapeOptions =
