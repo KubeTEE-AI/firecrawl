@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { serviceConfig } from "../main";
 import { coreParts } from "./core-parts";
+import { defaultModules } from "./defaults";
+import { kubeteeZeroDataRetentionModules } from "./kubetee-zdr";
+import type { PolicyModule } from "./modules";
 import { requestKinds } from "./request";
 import type { RequestBodies, RequestKind } from "./request";
 import { createService } from "./service";
@@ -76,5 +79,28 @@ describe("zero data retention for every request", () => {
         body: { ...bodies.crawl, ignoreRobotsTxt: true },
       }),
     ).resolves.toMatchObject({ ok: true, ctx: { ignoreRobotsTxt: true } });
+  });
+
+  it("keeps the check of discovered URLs of the policy that it wraps", async () => {
+    const base = defaultModules();
+    const admitScrapeUrl = vi.fn<NonNullable<PolicyModule["admitScrapeUrl"]>>(
+      ({ url: candidate }) => candidate === url,
+    );
+    const wrapped = kubeteeZeroDataRetentionModules({
+      ...base,
+      policy: { ...base.policy, admitScrapeUrl },
+    }).policy;
+    const input = { ctx: { ...caller, zeroDataRetention: true }, url };
+
+    expect(await wrapped.admitScrapeUrl?.(input)).toBe(true);
+    expect(
+      await wrapped.admitScrapeUrl?.({ ...input, url: `${url}/other` }),
+    ).toBe(false);
+    expect(admitScrapeUrl).toHaveBeenCalledWith(input);
+
+    // Without such a check there is none to call.
+    expect(kubeteeZeroDataRetentionModules(base).policy).not.toHaveProperty(
+      "admitScrapeUrl",
+    );
   });
 });
