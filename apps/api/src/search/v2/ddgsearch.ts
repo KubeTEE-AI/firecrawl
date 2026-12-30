@@ -293,7 +293,6 @@ export async function ddgSearch(
             "DuckDuckGo: Encountered anti-bot measures, retrying...",
             {
               attempt: antiBotRetries,
-              term,
             },
           );
         } else {
@@ -311,7 +310,7 @@ export async function ddgSearch(
     }
 
     if (results.length === 0) {
-      logger.warn("DuckDuckGo: No results found", { term });
+      logger.warn("DuckDuckGo: No results found");
       return {};
     }
 
@@ -321,7 +320,6 @@ export async function ddgSearch(
       if (config.TEST_SUITE_SELF_HOSTED) {
         logger.warn(
           "DuckDuckGo: Blocked by anti-bot measures, returning dummy page for test suite...",
-          { term },
         );
 
         return {
@@ -342,7 +340,7 @@ export async function ddgSearch(
         };
       }
 
-      logger.error("DuckDuckGo: Blocked by anti-bot measures", { term });
+      logger.error("DuckDuckGo: Blocked by anti-bot measures");
       throw new Error("DuckDuckGo: Blocked by anti-bot measures.", {
         cause: error,
       });
@@ -356,7 +354,7 @@ export async function ddgSearch(
       throw error;
     }
     const errorMessage = error instanceof Error ? error.message : String(error);
-    logger.error("DuckDuckGo search error", { error: errorMessage, term });
+    logger.error("DuckDuckGo search error", { error: errorMessage });
     throw error;
   }
 }
