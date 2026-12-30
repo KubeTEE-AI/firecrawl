@@ -93,61 +93,68 @@ describeIf(TEST_SELF_HOST)("Credit metering (self-hosted)", () => {
 });
 
 describeIf(TEST_SELF_HOST && !HAS_AI && !config.OPENAI_BASE_URL?.trim())(
-  "Summary format without an LLM provider (self-hosted)",
+  "Model features without an LLM provider (self-hosted)",
   () => {
-    const formats = ["markdown" as const, "summary" as const];
     const page = {
       markdown: expect.any(String),
       warning: expect.stringContaining("no LLM provider is configured"),
       metadata: expect.objectContaining({ creditsUsed: 1 }),
     };
+    const json = { type: "json" as const, schema: { type: "object" } };
 
-    concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
-      "scrape returns the page with a warning",
-      async () => {
-        const response = await scrapeRaw(
-          { url: TEST_SUITE_WEBSITE, formats },
-          identity,
-        );
+    describe.each([
+      ["summary", { formats: ["markdown" as const, "summary" as const] }],
+      ["json", { formats: ["markdown" as const, json] }],
+      ["onlyCleanContent", { onlyCleanContent: true }],
+      ["checkPromptInjection", { checkPromptInjection: true }],
+    ])("%s", (_name, options) => {
+      concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+        "scrape returns the page with a warning",
+        async () => {
+          const response = await scrapeRaw(
+            { url: TEST_SUITE_WEBSITE, ...options },
+            identity,
+          );
 
-        expect(response.statusCode).toBe(200);
-        expect(response.body.data).toMatchObject(page);
-      },
-      scrapeTimeout,
-    );
+          expect(response.statusCode).toBe(200);
+          expect(response.body.data).toMatchObject(page);
+        },
+        scrapeTimeout,
+      );
 
-    concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
-      "crawl returns its pages with a warning",
-      async () => {
-        const results = await crawl(
-          { url: TEST_SUITE_WEBSITE, limit: 2, scrapeOptions: { formats } },
-          identity,
-        );
+      concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+        "crawl returns its pages with a warning",
+        async () => {
+          const results = await crawl(
+            { url: TEST_SUITE_WEBSITE, limit: 2, scrapeOptions: options },
+            identity,
+          );
 
-        expect(results.status).toBe("completed");
-        expect(results.data.length).toBeGreaterThan(0);
-        expect(results.creditsUsed).toBe(results.data.length);
-        for (const document of results.data) {
-          expect(document).toMatchObject(page);
-        }
-      },
-      10 * scrapeTimeout,
-    );
+          expect(results.status).toBe("completed");
+          expect(results.data.length).toBeGreaterThan(0);
+          expect(results.creditsUsed).toBe(results.data.length);
+          for (const document of results.data) {
+            expect(document).toMatchObject(page);
+          }
+        },
+        10 * scrapeTimeout,
+      );
 
-    concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
-      "batch scrape returns its pages with a warning",
-      async () => {
-        const results = await batchScrape(
-          { urls: [TEST_SUITE_WEBSITE], formats },
-          identity,
-        );
+      concurrentIf(ALLOW_TEST_SUITE_WEBSITE)(
+        "batch scrape returns its pages with a warning",
+        async () => {
+          const results = await batchScrape(
+            { urls: [TEST_SUITE_WEBSITE], ...options },
+            identity,
+          );
 
-        expect(results.status).toBe("completed");
-        expect(results.creditsUsed).toBe(1);
-        expect(results.data).toHaveLength(1);
-        expect(results.data[0]).toMatchObject(page);
-      },
-      10 * scrapeTimeout,
-    );
+          expect(results.status).toBe("completed");
+          expect(results.creditsUsed).toBe(1);
+          expect(results.data).toHaveLength(1);
+          expect(results.data[0]).toMatchObject(page);
+        },
+        10 * scrapeTimeout,
+      );
+    });
   },
 );

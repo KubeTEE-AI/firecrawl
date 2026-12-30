@@ -243,7 +243,7 @@ describe("openRequest", () => {
         expect(res.body.code).toBe("LLM_NOT_CONFIGURED");
       }
       for (const option of ["checkPromptInjection", "onlyCleanContent"]) {
-        const res = await scrape(["markdown"], { [option]: true });
+        const res = await scrape([], { [option]: true });
         expect(res.status).toBe(400);
         expect(res.body).toMatchObject({
           code: "LLM_NOT_CONFIGURED",

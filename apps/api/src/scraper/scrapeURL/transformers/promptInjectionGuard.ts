@@ -2,13 +2,17 @@ import type { Meta } from "..";
 import type { Document } from "../../../controllers/v2/types";
 import { checkForPromptInjection } from "../lib/promptInjectionGuard";
 import { MAX_JSON_EXTRACTION_MARKDOWN_CHARS } from "../lib/jsonExtract";
+import { skipWithoutProvider } from "./withoutProvider";
 
 // Runs before every LLM-backed format, so blocked content never reaches one.
 export async function performPromptInjectionGuard(
   meta: Meta,
   document: Document,
 ): Promise<Document> {
-  if (!meta.options.checkPromptInjection) {
+  if (
+    !meta.options.checkPromptInjection ||
+    skipWithoutProvider(document, "The prompt injection check")
+  ) {
     return document;
   }
 

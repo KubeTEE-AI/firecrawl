@@ -37,6 +37,7 @@ import { AbortManagerThrownError } from "../lib/abortManager";
 import type { RequestContext } from "../../../service/request-context";
 import { isZeroDataRetentionActive } from "../../../lib/otel-tracer";
 import { hasFormatOfType } from "../../../lib/format-utils";
+import { skipWithoutProvider } from "./withoutProvider";
 import { aiTelemetry } from "../../../lib/ai-telemetry";
 import { jsonRecordSchema, jsonValueSchema } from "../../../lib/json-types";
 import type {
@@ -1351,6 +1352,10 @@ export async function performLLMExtract(
   }
 
   if (jsonFormat) {
+    if (skipWithoutProvider(document, "JSON extraction")) {
+      return document;
+    }
+
     const teamFlags = meta.internalOptions.teamFlags;
     const abstentionMode = getJsonOptionalAbstentionMode();
     const preparedAbstention =
@@ -1551,7 +1556,10 @@ export async function performCleanContent(
   meta: Meta,
   document: Document,
 ): Promise<Document> {
-  if (!meta.options.onlyCleanContent) {
+  if (
+    !meta.options.onlyCleanContent ||
+    skipWithoutProvider(document, "Content cleaning")
+  ) {
     return document;
   }
 
@@ -1731,6 +1739,10 @@ export async function performSummary(
   document: Document,
 ): Promise<Document> {
   if (hasFormatOfType(meta.options.formats, "summary")) {
+    if (skipWithoutProvider(document, "Summary generation")) {
+      return document;
+    }
+
     if (document.markdown === undefined) {
       document.warning =
         "Summary mode is not supported without the markdown format." +
@@ -1755,12 +1767,6 @@ export async function performSummary(
     }
 
     const provider = extractionProvider(service.llmProviders);
-    if (provider === undefined) {
-      document.warning =
-        "Summary generation was skipped because no LLM provider is configured." +
-        (document.warning ? " " + document.warning : "");
-      return document;
-    }
     const generationOptions: GenerateCompletionsOptions = {
       logger: meta.logger.child({
         method: "performSummary/generateCompletions",

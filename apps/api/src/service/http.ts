@@ -252,15 +252,13 @@ function unavailableLlmFeature(
         ((type === "summary" || type === "json") &&
           !extractionProvider(providers)),
     );
-  // A summary, or an answer under zero data retention, is left out of the page
-  // with a warning. Refuse when no other format is asked for, and for JSON,
-  // which fails the scrape.
-  const refused =
-    unavailable.length === body.formats.length
-      ? unavailable[0]
-      : unavailable.find(type => type === "json");
-  if (refused !== undefined) {
-    return `The "${refused}" format`;
+  // A page with a format that needs no provider comes back with that format and
+  // a warning for the rest. Refuse only when there is no such format.
+  if (unavailable.length < body.formats.length) {
+    return undefined;
+  }
+  if (unavailable.length > 0) {
+    return `The "${unavailable[0]}" format`;
   }
   if (
     (body.checkPromptInjection || body.onlyCleanContent) &&
@@ -350,11 +348,12 @@ export function openRequest<K extends RequestKind>(
         req.requestDroppedUrls = admission.droppedUrls;
       }
 
-      if (
-        (kind === "scrape" || kind === "parse") &&
-        "formats" in admittedBody
-      ) {
-        const unavailable = unavailableLlmFeature(admittedBody);
+      const scrapeOptions =
+        kind === "crawl" && "scrapeOptions" in admittedBody
+          ? admittedBody.scrapeOptions
+          : admittedBody;
+      if (scrapeOptions && "formats" in scrapeOptions) {
+        const unavailable = unavailableLlmFeature(scrapeOptions);
         if (unavailable) {
           rejectRequest(req, res, kind, {
             status: 400,

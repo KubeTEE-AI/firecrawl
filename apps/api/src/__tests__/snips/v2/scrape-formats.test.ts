@@ -29,10 +29,10 @@ describeIf(!TEST_PRODUCTION && !HAS_AI && !config.OPENAI_BASE_URL?.trim())(
   "Scrape without an LLM provider",
   () => {
     it.each(["checkPromptInjection", "onlyCleanContent"])(
-      "rejects markdown with %s enabled",
+      "rejects %s without a format",
       async option => {
         const response = await scrapeRaw(
-          { url: "https://example.com", formats: ["markdown"], [option]: true },
+          { url: "https://example.com", formats: [], [option]: true },
           identity,
         );
         expect(response.status).toBe(400);
