@@ -16,6 +16,7 @@ import { startNodeRuntimeMetrics } from "../../lib/node-runtime-metrics";
 import { service } from "../../service";
 import { initializeEngineForcing } from "../../scraper/WebScraper/utils/engine-forcing";
 import { runProcessStop } from "../../service/service";
+import { toStorableJson, toStorableText } from "../../lib/storable-json";
 
 export type WorkerQueue = {
   getJobToProcess(
@@ -56,6 +57,33 @@ async function withTimeout<T>(
     if (timer) {
       clearTimeout(timer);
     }
+  }
+}
+
+/**
+ * Ends a job with `write`. When the queue does not take it, the job is marked
+ * failed with a fixed text and the code of the error is logged.
+ */
+async function endJob(
+  write: () => Promise<boolean>,
+  markFailed: (reason: string) => Promise<boolean>,
+  module: string,
+): Promise<boolean> {
+  const logCode = (message: string, error: unknown) => {
+    const code =
+      error instanceof Error && "code" in error ? error.code : undefined;
+    _logger.error(message, { module, code });
+  };
+  try {
+    return await write();
+  } catch (error: unknown) {
+    logCode("Could not store the job result", error);
+  }
+  try {
+    return await markFailed("The result of this job could not be stored.");
+  } catch (error: unknown) {
+    logCode("Could not mark the job as failed", error);
+    return false;
   }
 }
 
@@ -209,16 +237,23 @@ export async function runNuqWorker(options: {
     // The job span has ended by now; keep the queue bookkeeping (which records
     // the failure reason) unrecorded for zero-data-retention jobs too.
     const zeroDataRetention = storedZeroDataRetention(job.data) === true;
+    const markFailed = (reason: string) =>
+      options.queue.jobFail(job.id, jobLock, toStorableText(reason), logger);
 
     await withZeroDataRetention(zeroDataRetention, async () => {
       if (processResult.ok) {
         endJobTimer({ status: "success" });
         if (
-          !(await options.queue.jobFinish(
-            job.id,
-            jobLock,
-            processResult.data,
-            logger,
+          !(await endJob(
+            () =>
+              options.queue.jobFinish(
+                job.id,
+                jobLock,
+                toStorableJson(processResult.data),
+                logger,
+              ),
+            markFailed,
+            options.serviceName,
           ))
         ) {
           logger.warn("Could not update job status");
@@ -244,15 +279,17 @@ export async function runNuqWorker(options: {
           });
         }
         if (
-          !(await options.queue.jobFail(
-            job.id,
-            jobLock,
-            processResult.error instanceof Error
-              ? processResult.error.message
-              : typeof processResult.error === "string"
-                ? processResult.error
-                : JSON.stringify(processResult.error),
-            logger,
+          !(await endJob(
+            () =>
+              markFailed(
+                processResult.error instanceof Error
+                  ? processResult.error.message
+                  : typeof processResult.error === "string"
+                    ? processResult.error
+                    : JSON.stringify(processResult.error),
+              ),
+            markFailed,
+            options.serviceName,
           ))
         ) {
           logger.warn("Could not update job status");
