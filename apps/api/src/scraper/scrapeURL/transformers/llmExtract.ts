@@ -1755,6 +1755,12 @@ export async function performSummary(
     }
 
     const provider = extractionProvider(service.llmProviders);
+    if (provider === undefined) {
+      document.warning =
+        "Summary generation was skipped because no LLM provider is configured." +
+        (document.warning ? " " + document.warning : "");
+      return document;
+    }
     const generationOptions: GenerateCompletionsOptions = {
       logger: meta.logger.child({
         method: "performSummary/generateCompletions",

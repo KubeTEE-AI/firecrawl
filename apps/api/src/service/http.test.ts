@@ -238,7 +238,7 @@ describe("openRequest", () => {
         { type: "query", prompt: "What is this page about?" },
         { type: "question", question: "What is this page about?" },
       ]) {
-        const res = await scrape(["markdown", format]);
+        const res = await scrape([format]);
         expect(res.status).toBe(400);
         expect(res.body.code).toBe("LLM_NOT_CONFIGURED");
       }
