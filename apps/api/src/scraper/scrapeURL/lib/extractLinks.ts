@@ -58,12 +58,9 @@ function resolveUrlWithBaseHref(
     } else {
       return new URL(normalizedHref, resolutionBase).href;
     }
-  } catch (error: unknown) {
-    logger.error("Failed to construct URL for href", {
-      href: normalizedHref,
-      base: resolutionBase,
-      error,
-    });
+  } catch {
+    // The value, the base and the error all hold page data.
+    logger.debug("Failed to construct URL for href");
     return "";
   }
 }

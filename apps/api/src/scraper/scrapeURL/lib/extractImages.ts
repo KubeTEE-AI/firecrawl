@@ -285,11 +285,9 @@ function resolveImageUrl(
 
     // Handle relative URLs
     return new URL(src, resolutionBase).href;
-  } catch (error: unknown) {
+  } catch {
+    // The value, the base and the error all hold page data.
     logger.debug("Failed to resolve image URL", {
-      src,
-      baseUrl,
-      error,
       module: "scrapeURL",
       method: "extractImages",
     });
